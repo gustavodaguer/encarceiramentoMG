@@ -2,7 +2,9 @@ import pandas as pd
 import numpy as np
 
 # ─────────────────────────────────────────
-# MAPEAMENTO DE REGIÕES — centralizado
+# MAPEAMENTO DE REGIOES — centralizado
+# Importavel por outros modulos:
+# from loadNcleanSISDEPEN import UF_REGIAO
 # ─────────────────────────────────────────
 UF_REGIAO = {
     uf: regiao
@@ -18,92 +20,111 @@ UF_REGIAO = {
 
 # ─────────────────────────────────────────
 # 1. CARREGAR O ARQUIVO
-# O SISDEPEN tem 3 linhas de cabeçalho e
-# separador ponto-e-vírgula
+# O SISDEPEN tem 3 linhas de cabecalho:
+#   Linha 0 -> cabecalho principal (945 campos)
+#   Linhas 1-2 -> continuacao do cabecalho
+#   Linha 3+ -> dados reais (1782 campos)
 # ─────────────────────────────────────────
-ARQUIVO = "sisdepen_baseunica_18_28102025_173932_csv_in_.csv"
+ARQUIVO  = "sisdepen_baseunica_18_28102025_173932_csv_in_.csv"
+ENCODING = "utf-8"
+SEP      = ";"
 
-# Reconstruir cabeçalho das 3 linhas
-with open(ARQUIVO, "r", encoding="latin-1") as f:
-    h0 = f.readline().rstrip("\n").split(";")
+# Ler apenas a linha 0 para obter os nomes das colunas
+with open(ARQUIVO, "r", encoding=ENCODING) as f:
+    h0 = f.readline().rstrip("\n").split(SEP)
 
-# Carregar dados a partir da linha 3
+print(f"Colunas no cabecalho (linha 0): {len(h0)}")
+
+# Carregar dados pulando as 3 linhas de cabecalho
 df_raw = pd.read_csv(
     ARQUIVO,
-    sep=";",
-    encoding="latin-1",
+    sep=SEP,
+    encoding=ENCODING,
     skiprows=3,
     header=None,
     low_memory=False,
     on_bad_lines="skip"
 )
 
-# Atribuir nomes das colunas
-n_colunas_dados = df_raw.shape[1]
-n_colunas_header = len(h0)
-
-if n_colunas_dados <= n_colunas_header:
-    df_raw.columns = h0[:n_colunas_dados]
-else:
-    # Mais colunas nos dados — preencher com índices
-    nomes = h0 + [f"col_{i}" for i in range(n_colunas_dados - n_colunas_header)]
-    df_raw.columns = nomes[:n_colunas_dados]
-
 print(f"Shape bruto: {df_raw.shape}")
-print(f"UFs disponíveis: {sorted(df_raw['UF'].dropna().unique())}")
-print(f"Anos: {df_raw['Ano'].unique()}")
-print(f"Referências: {df_raw['Referência'].unique()}")
+
+# Alinhar nomes de colunas
+n_dados  = df_raw.shape[1]
+n_header = len(h0)
+
+if n_dados <= n_header:
+    df_raw.columns = h0[:n_dados]
+else:
+    extras = [f"col_extra_{i}" for i in range(n_dados - n_header)]
+    df_raw.columns = h0 + extras
+
+# Filtrar apenas linhas com UF valida (exatamente 2 letras maiusculas)
+# Remove linhas desalinhadas que caem na coluna UF com valores incorretos
+df_raw = df_raw[
+    df_raw["UF"].astype(str).str.match(r"^[A-Z]{2}$")
+].copy()
+
+print(f"Linhas com UF valida: {len(df_raw)}")
+print(f"UFs encontradas: {sorted(df_raw['UF'].unique())}")
+print(f"Anos: {sorted(df_raw['Ano'].dropna().astype(str).unique())}")
 
 # ─────────────────────────────────────────
 # 2. SELECIONAR COLUNAS RELEVANTES
 # ─────────────────────────────────────────
 colunas_base = [
-    "ciclo", "Ano", "Referência",
+    "ciclo", "Ano",
     "Tipo do Estabelecimento",
     "Nome do Estabelecimento",
-    "UF", "Município",
-    "Situação do Estabelecimento",
-    "Âmbito",
+    "UF",
+    "Municipio" if "Municipio" in df_raw.columns else "Município",
+    "Situacao do Estabelecimento"
+        if "Situacao do Estabelecimento" in df_raw.columns
+        else "Situação do Estabelecimento",
+    "Ambito" if "Ambito" in df_raw.columns else "Âmbito",
 ]
+# Manter apenas as que existem
+colunas_base = [c for c in colunas_base if c in df_raw.columns]
 
 # Capacidade total
 colunas_capacidade = [c for c in df_raw.columns
                       if "Capacidade" in c and "Total" in c
                       and "desativadas" not in c]
 
-# População prisional
+# Populacao prisional
 colunas_populacao = [c for c in df_raw.columns
-                     if "4.1 População prisional" in c]
+                     if "4.1 Popula" in c]
 
-# Faixa etária
+# Faixa etaria
 colunas_idade = [c for c in df_raw.columns
-                 if "5.1 Quantidade de pessoas" in c
-                 and "faixa etária" in c
+                 if "5.1" in c
+                 and ("anos" in c.lower() or "etaria" in c.lower() or "etária" in c.lower())
                  and "Total" in c
-                 and "condições" not in c]
+                 and "condi" not in c.lower()]
 
-# Raça/cor
+# Raca/cor
 colunas_raca = [c for c in df_raw.columns
-                if "5.2 Quantidade de pessoas" in c
-                and "cor de pele" in c
+                if "5.2" in c
+                and ("cor de pele" in c.lower() or "raca" in c.lower() or "raça" in c.lower())
                 and "Total" in c
-                and "condições" not in c
-                and "indígenas" not in c]
+                and "condi" not in c.lower()
+                and "indig" not in c.lower()]
 
 # Escolaridade
 colunas_escolaridade = [c for c in df_raw.columns
-                        if "5.6 Quantidade de pessoas" in c
-                        and "grau de instrução" in c
+                        if "5.6" in c
+                        and ("instru" in c.lower())
                         and "Total" in c
-                        and "condições" not in c]
+                        and "condi" not in c.lower()]
 
-# Saúde, educação, assistência jurídica (infraestrutura)
+# Infraestrutura (saude, educacao, assistencia juridica)
 colunas_infra = [c for c in df_raw.columns
                  if any(p in c for p in [
-                     "2.4 Módulo de saúde | Não possui",
-                     "2.5 Módulo de educação | Não possui",
-                     "3.3 Há prestação sistemática",
-                     "2.7 Há local específico para visitação",
+                     "2.4", "2.5", "3.3", "2.7"
+                 ])
+                 and any(p in c.lower() for p in [
+                     "nao possui", "não possui",
+                     "prestacao", "prestação",
+                     "visitacao", "visitação",
                  ])]
 
 todas_colunas = (colunas_base + colunas_capacidade +
@@ -111,22 +132,34 @@ todas_colunas = (colunas_base + colunas_capacidade +
                  colunas_raca + colunas_escolaridade +
                  colunas_infra)
 
-# Filtrar apenas colunas que existem
-todas_colunas = [c for c in todas_colunas if c in df_raw.columns]
-todas_colunas = list(dict.fromkeys(todas_colunas))  # remover duplicatas
+# Manter apenas as que existem e remover duplicatas
+todas_colunas = list(dict.fromkeys(
+    [c for c in todas_colunas if c in df_raw.columns]
+))
 
 df = df_raw[todas_colunas].copy()
 print(f"\nColunas selecionadas: {len(todas_colunas)}")
+print(f"  Capacidade: {len(colunas_capacidade)}")
+print(f"  Populacao:  {len(colunas_populacao)}")
+print(f"  Idade:      {len(colunas_idade)}")
+print(f"  Raca:       {len(colunas_raca)}")
+print(f"  Escolaridade: {len(colunas_escolaridade)}")
+print(f"  Infra:      {len(colunas_infra)}")
 
 # ─────────────────────────────────────────
 # 3. LIMPEZA
 # ─────────────────────────────────────────
 
-# Filtrar apenas estabelecimentos ativos
-df = df[df["Situação do Estabelecimento"].str.upper() == "ATIVO"].copy()
-print(f"Estabelecimentos ativos: {len(df)}")
+# Coluna de situacao do estabelecimento (nome pode variar)
+col_situacao = "Situação do Estabelecimento" \
+    if "Situação do Estabelecimento" in df.columns \
+    else "Situacao do Estabelecimento"
 
-# Converter colunas numéricas
+if col_situacao in df.columns:
+    df = df[df[col_situacao].astype(str).str.upper() == "ATIVO"].copy()
+    print(f"\nEstabelecimentos ativos: {len(df)}")
+
+# Converter colunas numericas
 colunas_numericas = (colunas_capacidade + colunas_populacao +
                      colunas_idade + colunas_raca + colunas_escolaridade)
 colunas_numericas = [c for c in colunas_numericas if c in df.columns]
@@ -135,45 +168,46 @@ for col in colunas_numericas:
     df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0)
 
 # Padronizar texto
-for col in ["UF", "Município", "Tipo do Estabelecimento", "Âmbito"]:
-    if col in df.columns:
-        df[col] = df[col].astype(str).str.strip().str.upper()
+cols_texto = [c for c in ["UF","Tipo do Estabelecimento","Âmbito","Ambito"]
+              if c in df.columns]
+for col in cols_texto:
+    df[col] = df[col].astype(str).str.strip().str.upper()
 
 # ─────────────────────────────────────────
-# 4. CRIAR COLUNAS DERIVADAS
+# 4. COLUNAS DERIVADAS
 # ─────────────────────────────────────────
 
-# Capacidade total do estabelecimento
+# Capacidade total
 col_cap = [c for c in colunas_capacidade
            if "Masculino | Total" in c or "Feminino | Total" in c]
 if col_cap:
-    df["capacidade_total"] = df[col_cap].sum(axis=1)
+    df["capacidade_total"] = df[[c for c in col_cap if c in df.columns]].sum(axis=1)
 else:
-    # Fallback: pegar a coluna de total geral
-    col_cap_total = [c for c in colunas_capacidade if c in df.columns]
-    df["capacidade_total"] = df[col_cap_total].max(axis=1) if col_cap_total else 0
+    col_cap_all = [c for c in colunas_capacidade if c in df.columns]
+    df["capacidade_total"] = df[col_cap_all].max(axis=1) if col_cap_all else 0
 
-# População total
-col_pop_total = [c for c in colunas_populacao
-                 if c.endswith("| Total") and "prisional | Total" in c]
-if col_pop_total:
-    df["populacao_total"] = df[col_pop_total[0]]
+# Populacao total
+col_pop = [c for c in colunas_populacao
+           if "Total" in c and "prisional | Total" in c
+           and c in df.columns]
+if col_pop:
+    df["populacao_total"] = df[col_pop[0]]
 else:
-    col_pop = [c for c in colunas_populacao if "Total" in c]
-    df["populacao_total"] = df[col_pop].max(axis=1) if col_pop else 0
+    col_pop_all = [c for c in colunas_populacao if "Total" in c and c in df.columns]
+    df["populacao_total"] = df[col_pop_all].max(axis=1) if col_pop_all else 0
 
-# Taxa de ocupação (superlotação)
+# Taxa de ocupacao
 df["taxa_ocupacao"] = np.where(
     df["capacidade_total"] > 0,
     df["populacao_total"] / df["capacidade_total"] * 100,
     np.nan
 )
 
-# Flag de superlotação (>100%)
+# Flag superlotacao
 df["superlotado"] = df["taxa_ocupacao"] > 100
 
-# Região do Brasil — usando UF_REGIAO definido no topo
-df["regiao"] = df["UF"].map(UF_REGIAO).fillna("Não informado")
+# Regiao
+df["regiao"] = df["UF"].map(UF_REGIAO).fillna("Nao informado")
 
 # Flag MG
 df["is_mg"] = df["UF"] == "MG"
@@ -206,17 +240,17 @@ print(resumo_uf[["UF","regiao","n_estabelecimentos",
       .to_string(index=False))
 
 # Destaque MG
-mg = resumo_uf[resumo_uf["UF"] == "MG"].iloc[0]
-rank_mg = resumo_uf.reset_index(drop=True).index[
-    resumo_uf["UF"].values == "MG"][0] + 1
-
-print(f"\n=== MINAS GERAIS ===")
-print(f"Ranking superlotação: {rank_mg}º de {len(resumo_uf)} estados")
-print(f"Capacidade total:     {mg['capacidade_total']:,.0f} vagas")
-print(f"População total:      {mg['populacao_total']:,.0f} presos")
-print(f"Taxa de ocupação:     {mg['taxa_ocupacao_media']:.1f}%")
-print(f"Estabelecimentos superlotados: {mg['superlotados']:.0f} "
-      f"({mg['pct_superlotados']:.1f}%)")
+if "MG" in resumo_uf["UF"].values:
+    mg = resumo_uf[resumo_uf["UF"] == "MG"].iloc[0]
+    rank_mg = resumo_uf.reset_index(drop=True).index[
+        resumo_uf["UF"].values == "MG"][0] + 1
+    print(f"\n=== MINAS GERAIS ===")
+    print(f"Ranking superlotacao: {rank_mg}o de {len(resumo_uf)} estados")
+    print(f"Capacidade total:     {mg['capacidade_total']:,.0f} vagas")
+    print(f"Populacao total:      {mg['populacao_total']:,.0f} presos")
+    print(f"Taxa de ocupacao:     {mg['taxa_ocupacao_media']:.1f}%")
+    print(f"Estabelecimentos superlotados: {mg['superlotados']:.0f} "
+          f"({mg['pct_superlotados']:.1f}%)")
 
 # ─────────────────────────────────────────
 # 6. SALVAR
