@@ -1,4 +1,5 @@
 ﻿*.csv
+*.png
 *.pkl
 __pycache__/
 .vscode/
